@@ -1,60 +1,56 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const request = require('supertest');
+const { resetTestDatabase, closeTestDatabase } = require('./db-helper');
 
 process.env.LOG_SILENT = '1';
 
-const SEED_PATH = path.join(__dirname, '..', 'data', 'doctors.json');
-
-async function setupIsolatedDataFile(t) {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wt2-a2-test-'));
-  const tempDataFile = path.join(tempDir, 'doctors.json');
-  await fs.copyFile(SEED_PATH, tempDataFile);
-  process.env.DOCTORS_DATA_FILE = tempDataFile;
-
-  t.after(async () => {
-    await fs.rm(tempDir, { recursive: true, force: true });
-  });
-
-  return tempDataFile;
-}
-
 const app = require('../app');
 
-test('GET /api/doctors returns >= 8 seed records including student identity', async (t) => {
-  await setupIsolatedDataFile(t);
+test.after(async () => {
+  await closeTestDatabase();
+});
 
-  const res = await request(app).get('/api/doctors').expect(200).expect('Content-Type', /json/);
+test('GET /api/doctors returns paginated { data, meta } with >= 10 seed records including student identity', async () => {
+  await resetTestDatabase();
 
-  assert.ok(Array.isArray(res.body));
-  assert.ok(res.body.length >= 8);
-  const personalRecord = res.body.find(
+  const res = await request(app)
+    .get('/api/doctors?limit=20')
+    .expect(200)
+    .expect('Content-Type', /json/);
+
+  assert.ok(Array.isArray(res.body.data));
+  assert.equal(res.body.meta.page, 1);
+  assert.equal(res.body.meta.limit, 20);
+  assert.ok(res.body.meta.total >= 10);
+  assert.equal(res.body.data.length, 10);
+
+  const personalRecord = res.body.data.find(
     (doc) => doc.fullName.includes('Aliakbar Adilzhan') && doc.fullName.includes('254165')
   );
   assert.ok(personalRecord, 'Expected at least one seed record with student full name and ID');
 });
 
-test('GET /api/doctors supports case-insensitive q search, specialty filter, and sorting', async (t) => {
-  await setupIsolatedDataFile(t);
+test('GET /api/doctors supports parameterized q search, specialty filter, and whitelisted sorting', async () => {
+  await resetTestDatabase();
 
   const filtered = await request(app)
     .get('/api/doctors?specialty=cardiology&sort=experienceYears&order=desc')
     .expect(200);
 
-  assert.equal(filtered.body.length, 2);
-  assert.ok(filtered.body.every((doc) => doc.specialty === 'cardiology'));
-  assert.ok(filtered.body[0].experienceYears >= filtered.body[1].experienceYears);
+  assert.equal(filtered.body.data.length, 2);
+  assert.ok(filtered.body.data.every((doc) => doc.specialty === 'cardiology'));
+  assert.ok(filtered.body.data[0].experienceYears >= filtered.body.data[1].experienceYears);
 
   const searched = await request(app).get('/api/doctors?q=ALIAKBAR').expect(200);
-  assert.equal(searched.body.length, 1);
-  assert.equal(searched.body[0].room, '101A');
+  assert.equal(searched.body.data.length, 1);
+  assert.equal(searched.body.data[0].room, '101A');
 });
 
-test('GET /api/doctors and GET /doctors reject invalid filter, sort, order or pagination with 400', async (t) => {
-  await setupIsolatedDataFile(t);
+test('GET /api/doctors and GET /doctors reject invalid filter, sort, order or pagination with 400', async () => {
+  await resetTestDatabase();
 
   for (const query of [
     'specialty=unknown_dept',
@@ -70,8 +66,8 @@ test('GET /api/doctors and GET /doctors reject invalid filter, sort, order or pa
   }
 });
 
-test('GET /api/doctors/:id returns 200 JSON for existing doctor and 404 NotFound JSON for missing id', async (t) => {
-  await setupIsolatedDataFile(t);
+test('GET /api/doctors/:id returns 200 JSON with joined appointments, 404 for missing UUID, and 400 for invalid UUID', async () => {
+  await resetTestDatabase();
 
   const okRes = await request(app)
     .get('/api/doctors/14a0c101-7b31-4c9a-9f11-254165000001')
@@ -79,6 +75,9 @@ test('GET /api/doctors/:id returns 200 JSON for existing doctor and 404 NotFound
     .expect('Content-Type', /json/);
 
   assert.equal(okRes.body.room, '101A');
+  assert.ok(Array.isArray(okRes.body.appointments));
+  assert.equal(okRes.body.appointments.length, 2);
+  assert.ok(okRes.body.appointments[0].patientName);
 
   const missingRes = await request(app)
     .get('/api/doctors/00000000-0000-4000-8000-000000000000')
@@ -86,11 +85,18 @@ test('GET /api/doctors/:id returns 200 JSON for existing doctor and 404 NotFound
     .expect('Content-Type', /json/);
 
   assert.equal(missingRes.body.error, 'NotFound');
-  assert.ok(missingRes.body.message);
+
+  const badIdRes = await request(app)
+    .get('/api/doctors/not-a-valid-uuid')
+    .expect(400)
+    .expect('Content-Type', /json/);
+
+  assert.equal(badIdRes.body.error, 'ValidationError');
+  assert.ok(!badIdRes.body.message.includes('22P02'));
 });
 
-test('GET /api/calculate and GET /calculator return 200 for valid BMI input and 400 for invalid input', async (t) => {
-  await setupIsolatedDataFile(t);
+test('GET /api/calculate and GET /calculator return 200 for valid BMI input and 400 for invalid input', async () => {
+  await resetTestDatabase();
 
   const apiOk = await request(app)
     .get('/api/calculate?weight=70&height=175&age=20')
@@ -118,8 +124,8 @@ test('GET /api/calculate and GET /calculator return 200 for valid BMI input and 
   assert.match(pageBad.text, /value="-5"/);
 });
 
-test('CRUD lifecycle: POST create (303), GET details, POST update (303), and POST delete (303)', async (t) => {
-  const tempFile = await setupIsolatedDataFile(t);
+test('HTML CRUD lifecycle on PostgreSQL: POST create (303), GET details, POST update (303), and POST delete (303)', async () => {
+  await resetTestDatabase();
 
   const createRes = await request(app)
     .post('/doctors')
@@ -158,10 +164,9 @@ test('CRUD lifecycle: POST create (303), GET details, POST update (303), and POS
 
   assert.equal(updateRes.headers.location, `/doctors/${createdId}?msg=updated`);
 
-  const diskData = JSON.parse(await fs.readFile(tempFile, 'utf8'));
-  const saved = diskData.find((d) => d.id === createdId);
-  assert.equal(saved.fullName, 'Dr. Zhanar Serikova-K');
-  assert.equal(saved.experienceYears, 11);
+  const apiVerify = await request(app).get(`/api/doctors/${createdId}`).expect(200);
+  assert.equal(apiVerify.body.fullName, 'Dr. Zhanar Serikova-K');
+  assert.equal(apiVerify.body.experienceYears, 11);
 
   const deleteRes = await request(app).post(`/doctors/${createdId}/delete`).expect(303);
   assert.equal(deleteRes.headers.location, '/doctors?msg=deleted');
@@ -169,8 +174,8 @@ test('CRUD lifecycle: POST create (303), GET details, POST update (303), and POS
   await request(app).get(`/doctors/${createdId}`).expect(404);
 });
 
-test('POST /doctors validation failure returns 400 and retains entered values', async (t) => {
-  await setupIsolatedDataFile(t);
+test('POST /doctors validation failure returns 400 and retains entered values', async () => {
+  await resetTestDatabase();
 
   const res = await request(app)
     .post('/doctors')
@@ -191,8 +196,8 @@ test('POST /doctors validation failure returns 400 and retains entered values', 
   assert.ok(res.text.includes('Working days is required'));
 });
 
-test('Business rule (R8): duplicate room assignment returns 409 Conflict with message on form', async (t) => {
-  await setupIsolatedDataFile(t);
+test('Business rule & UNIQUE constraint: duplicate room assignment returns 409 Conflict with message on form', async () => {
+  await resetTestDatabase();
 
   const res = await request(app)
     .post('/doctors')
@@ -212,8 +217,8 @@ test('Business rule (R8): duplicate room assignment returns 409 Conflict with me
   assert.ok(res.text.includes('value="Dr. Duplicate Room"'));
 });
 
-test('Pagination on /doctors keeps current filter and sort parameters in Previous/Next links', async (t) => {
-  await setupIsolatedDataFile(t);
+test('Pagination on /doctors keeps current filter and sort parameters in Previous/Next links', async () => {
+  await resetTestDatabase();
 
   const page1 = await request(app)
     .get('/doctors?sort=experienceYears&order=desc&limit=4&page=1')
@@ -229,8 +234,8 @@ test('Pagination on /doctors keeps current filter and sort parameters in Previou
   assert.ok(page2.text.includes('/doctors?sort=experienceYears&amp;order=desc&amp;limit=4&amp;page=3'));
 });
 
-test('XSS protection (R9): <script>alert(1)</script> is escaped and <%- is only used for partials', async (t) => {
-  await setupIsolatedDataFile(t);
+test('XSS protection (R9): <script>alert(1)</script> is escaped and <%- is only used for partials', async () => {
+  await resetTestDatabase();
 
   const createRes = await request(app)
     .post('/doctors')
@@ -251,7 +256,6 @@ test('XSS protection (R9): <script>alert(1)</script> is escaped and <%- is only 
   assert.match(detailRes.text, /Aliakbar Adilzhan/);
   assert.match(detailRes.text, /254165/);
 
-  // Static audit of all EJS templates: <%- is allowed ONLY for include(...)
   async function collectEjsFiles(dir) {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     const files = [];
@@ -281,8 +285,8 @@ test('XSS protection (R9): <script>alert(1)</script> is escaped and <%- is only 
   }
 });
 
-test('Unknown HTML and API routes return 404 in the matching format', async (t) => {
-  await setupIsolatedDataFile(t);
+test('Unknown HTML and API routes return 404 in the matching format', async () => {
+  await resetTestDatabase();
 
   const html404 = await request(app).get('/non-existent-page').expect(404).expect('Content-Type', /html/);
   assert.match(html404.text, /HTTP 404/);
