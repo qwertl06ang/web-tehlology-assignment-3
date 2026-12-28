@@ -1,20 +1,24 @@
 {
   "name": "web-tehlology-assignment-2",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Assignment 2: Express 5 MVC application for Clinic Appointments (Variant 14)",
+  "description": "Assignment 3: PostgreSQL & openFDA API integration for Clinic Appointments (Variant 14)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "db:setup": "node db/setup.js",
     "test": "node --test",
     "bundle": "node scripts/create-bundle.js"
   },
   "dependencies": {
+    "dotenv": "^17.2.3",
     "ejs": "^3.1.10",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.3.15",
     "supertest": "^7.1.0"
   }
 }
