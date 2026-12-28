@@ -18,7 +18,11 @@ function normalizeFormValues(rawBody = {}) {
   let workingDays = [];
   if (Array.isArray(rawBody.workingDays)) {
     workingDays = rawBody.workingDays.map((d) => String(d));
-  } else if (rawBody.workingDays !== undefined && rawBody.workingDays !== null && rawBody.workingDays !== '') {
+  } else if (
+    rawBody.workingDays !== undefined &&
+    rawBody.workingDays !== null &&
+    rawBody.workingDays !== ''
+  ) {
     workingDays = [String(rawBody.workingDays)];
   }
 
@@ -77,12 +81,7 @@ function renderAbout(_req, res) {
 }
 
 async function list(req, res) {
-  const isApi = req.baseUrl.startsWith('/api');
-  const result = await doctorsService.listDoctors(req.query, { defaultPaginate: !isApi });
-
-  if (isApi) {
-    return res.json(result.items);
-  }
+  const result = await doctorsService.listDoctors(req.query, { defaultPaginate: true });
 
   function buildPageQuery(targetPage) {
     const params = new URLSearchParams();
@@ -115,15 +114,38 @@ async function list(req, res) {
   });
 }
 
-function show(req, res) {
-  const doctor = req.item;
-  if (req.baseUrl.startsWith('/api')) {
-    return res.json(doctor);
+async function show(req, res) {
+  const includeExternal = req.query.include === 'external';
+  const requestedDrug = req.query.drug ? String(req.query.drug).trim() : '';
+
+  let detailedDoctor;
+  let drugError = null;
+
+  if (includeExternal || requestedDrug) {
+    try {
+      detailedDoctor = await doctorsService.getDoctorWithDetails(req.item.id, {
+        includeExternal,
+        drug: requestedDrug,
+      });
+    } catch (err) {
+      detailedDoctor = await doctorsService.getDoctorWithDetails(req.item.id, {
+        includeExternal: false,
+      });
+      drugError = err.message || 'Unable to load drug information from openFDA.';
+    }
+  } else {
+    detailedDoctor = await doctorsService.getDoctorWithDetails(req.item.id, {
+      includeExternal: false,
+    });
   }
 
   return res.render('doctors/show', {
-    title: doctor.fullName,
-    doctor,
+    title: detailedDoctor.fullName,
+    doctor: detailedDoctor,
+    appointments: detailedDoctor.appointments || [],
+    externalDrugInfo: detailedDoctor.externalDrugInfo || null,
+    requestedDrug,
+    drugError,
     specialtyLabels: SPECIALTY_LABELS,
     flashMessage: FLASH_MESSAGES[req.query.msg] || null,
   });

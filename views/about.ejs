@@ -25,12 +25,12 @@
   </article>
 
   <article class="card">
-    <h2>MVC Architecture &amp; Business Rule</h2>
+    <h2>PostgreSQL Architecture, Transactions &amp; openFDA</h2>
     <p>
-      Built on <strong>Express 5</strong> and <strong>EJS</strong> with strict separation between routes, controllers, services, and the JSON repository (<code>fs/promises</code>).
+      Built on <strong>Express 5</strong>, <strong>EJS</strong>, and <strong>PostgreSQL</strong> (<code>pg</code> connection pool with parameterized SQL) across three related tables: <code>doctors</code>, <code>patients</code>, and <code>appointments</code>.
     </p>
     <p>
-      <strong>Domain Business Rule (409 Conflict):</strong> Each clinic consultation room number (<code>room</code>, normalized case-insensitively) can be assigned to only one doctor at a time. Creating or updating a doctor with an occupied room returns HTTP <code>409 Conflict</code>.
+      <strong>Two-Table Transaction &amp; Business Rules:</strong> Consultation rooms are unique per doctor (<code>409 Conflict</code>). Appointment booking runs inside a <code>BEGIN / SELECT ... FOR UPDATE / COMMIT / ROLLBACK</code> transaction checking daily capacity and non-overlapping slots while updating both <code>doctors</code> and <code>appointments</code>. Prescription drug metadata is enriched server-side via <strong>openFDA</strong> with a 10-minute cache.
     </p>
     <div class="action-row">
       <a href="/doctors" class="btn btn-primary">View Doctors</a>
