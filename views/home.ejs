@@ -1,10 +1,10 @@
 <%- include('partials/header') %>
 
 <section class="hero-card">
-  <p class="eyebrow">Web Technologies 2 · Assignment 2 · Variant <%= student.variant %></p>
+  <p class="eyebrow">Web Technologies 2 · Assignment 3 · Variant <%= student.variant %></p>
   <h1>Clinic Appointments &amp; Doctors Directory</h1>
   <p class="lead">
-    Manage clinic physicians, consultation room assignments, weekly schedules, and appointment slot durations using an Express 5 MVC architecture, alongside the A1 adult BMI &amp; healthy weight calculator.
+    Manage clinic physicians, patient appointments, two-table booking transactions, workload reports, and server-side openFDA drug label lookups backed by PostgreSQL.
   </p>
   <div class="action-row">
     <a href="/doctors" class="btn btn-primary">Browse Doctors (<%= totalDoctors %>)</a>
@@ -16,7 +16,7 @@
 <section class="grid-two">
   <article class="card">
     <h2>Specialties Overview</h2>
-    <p class="muted">Active clinic specialists persisted in <code>data/doctors.json</code>:</p>
+    <p class="muted">Active clinic specialists persisted in PostgreSQL (<code>doctors</code> table):</p>
     <ul class="stat-list">
       <% for (const [key, label] of Object.entries(specialtyLabels)) { %>
         <li>
@@ -35,7 +35,9 @@
       <li><a href="/doctors/new">GET /doctors/new</a> — Create doctor form with validation</li>
       <li><a href="/calculator">GET /calculator</a> — BMI &amp; healthy weight range calculator</li>
       <li><a href="/about">GET /about</a> — Student, variant &amp; domain details</li>
-      <li><a href="/api/doctors">GET /api/doctors</a> — Read-only JSON doctors list</li>
+      <li><a href="/api/doctors">GET /api/doctors</a> — Paginated JSON doctors API</li>
+      <li><a href="/api/reports/doctor-workload">GET /api/reports/doctor-workload</a> — Aggregated SQL workload report</li>
+      <li><a href="/api/external/drugs?q=aspirin">GET /api/external/drugs?q=aspirin</a> — openFDA drug label lookup</li>
       <li><a href="/api/calculate?weight=70&amp;height=175&amp;age=20">GET /api/calculate</a> — JSON BMI calculation</li>
     </ul>
   </article>

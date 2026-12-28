@@ -39,7 +39,7 @@
     <dd><%= doctor.experienceYears %> year(s)</dd>
 
     <dt>Appointment Slot</dt>
-    <dd><%= doctor.slotMinutes %> minutes</dd>
+    <dd><%= doctor.slotMinutes %> minutes (Daily capacity: <%= doctor.dailyCapacity %>, Total booked: <%= doctor.bookedCount %>)</dd>
 
     <dt>Working Days</dt>
     <dd>
@@ -57,8 +57,102 @@
     <dd><code><%= doctor.updatedAt %></code></dd>
 
     <dt>JSON Endpoint</dt>
-    <dd><a href="/api/doctors/<%= doctor.id %>">/api/doctors/<%= doctor.id %></a></dd>
+    <dd>
+      <a href="/api/doctors/<%= doctor.id %>">/api/doctors/<%= doctor.id %></a>
+      ·
+      <a href="/api/doctors/<%= doctor.id %>?include=external">with openFDA enrichment</a>
+    </dd>
   </dl>
 </article>
+
+<section class="card" style="margin-top: 1.5rem;">
+  <h2>Scheduled &amp; Completed Appointments (<%= appointments.length %>)</h2>
+  <% if (appointments.length === 0) { %>
+    <p class="muted">No appointments recorded for this doctor yet.</p>
+  <% } else { %>
+    <div style="overflow-x: auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Starts At (UTC)</th>
+            <th>Patient</th>
+            <th>Status</th>
+            <th>Reason</th>
+            <th>Prescribed Drug</th>
+            <th>Fee (KZT)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% for (const appt of appointments) { %>
+            <tr>
+              <td><code><%= appt.startsAt %></code></td>
+              <td><%= appt.patientName %> (<%= appt.patientEmail %>)</td>
+              <td><span class="badge"><%= appt.status %></span></td>
+              <td><%= appt.reason %></td>
+              <td>
+                <% if (appt.prescribedDrug) { %>
+                  <a href="/doctors/<%= doctor.id %>?drug=<%= encodeURIComponent(appt.prescribedDrug) %>"><%= appt.prescribedDrug %></a>
+                <% } else { %>
+                  <span class="muted">—</span>
+                <% } %>
+              </td>
+              <td><%= appt.feeKzt %></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<section class="card" style="margin-top: 1.5rem;">
+  <h2>Prescription Drug Label Reference (openFDA)</h2>
+  <p class="muted">Server-side lookup via <code>services/openfda.client.js</code> (10-minute cache, 5s timeout):</p>
+  <form method="get" action="/doctors/<%= doctor.id %>" class="filter-form" style="margin-bottom: 1rem;">
+    <div class="form-field">
+      <label for="drug-lookup">Medicine name</label>
+      <input
+        id="drug-lookup"
+        name="drug"
+        type="text"
+        minlength="2"
+        maxlength="80"
+        placeholder="e.g. aspirin, ibuprofen, amoxicillin"
+        value="<%= requestedDrug || doctor.recommendedMedication || '' %>"
+      >
+    </div>
+    <div class="filter-actions">
+      <button type="submit" class="btn btn-primary">Lookup FDA Label</button>
+    </div>
+  </form>
+
+  <% if (drugError) { %>
+    <div class="alert alert-error" role="alert">
+      <p><%= drugError %></p>
+    </div>
+  <% } %>
+
+  <% if (externalDrugInfo) { %>
+    <dl class="detail-grid">
+      <dt>Brand / Generic</dt>
+      <dd><strong><%= externalDrugInfo.brandName %></strong> (<%= externalDrugInfo.genericName %>)</dd>
+
+      <dt>Manufacturer</dt>
+      <dd><%= externalDrugInfo.manufacturer %></dd>
+
+      <dt>Route &amp; Rx Status</dt>
+      <dd><%= externalDrugInfo.route %> · <%= externalDrugInfo.requiresPrescription ? 'Prescription Required (Rx)' : 'Over-the-Counter (OTC)' %></dd>
+
+      <dt>Warning Sections</dt>
+      <dd><%= externalDrugInfo.warningCount %> section(s) · Source: <%= externalDrugInfo.cached ? 'Server Cache' : 'Live openFDA API' %></dd>
+
+      <dt>Purpose / Usage</dt>
+      <dd><%= externalDrugInfo.purpose %></dd>
+
+      <dt>Key Warnings</dt>
+      <dd><%= externalDrugInfo.warningsSummary %></dd>
+    </dl>
+  <% } %>
+</section>
 
 <%- include('../partials/footer') %>

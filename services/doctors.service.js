@@ -1,14 +1,15 @@
-const { randomUUID } = require('node:crypto');
 const repository = require('../models/doctors.repository');
+const openfdaClient = require('./openfda.client');
 const { ValidationError, NotFoundError, ConflictError } = require('../lib/errors');
 const {
   SPECIALTIES,
-  SPECIALTY_LABELS,
+  SPECIALTY_DEFAULT_MEDICATIONS,
   WEEKDAYS,
   ALLOWED_SORT_FIELDS,
 } = require('../lib/schemas');
 
-const DEFAULT_PAGE_LIMIT = 6;
+const DEFAULT_HTML_PAGE_LIMIT = 6;
+const DEFAULT_API_PAGE_LIMIT = 10;
 const MAX_PAGE_LIMIT = 50;
 
 function normalizeRoom(room) {
@@ -32,19 +33,25 @@ function parsePositiveInt(rawValue) {
   return num;
 }
 
-function validateListQuery(rawQuery = {}, { defaultPaginate = false } = {}) {
+function validateListQuery(
+  rawQuery = {},
+  { defaultPaginate = true, defaultLimit = DEFAULT_HTML_PAGE_LIMIT } = {}
+) {
   const errors = {};
 
   const q = rawQuery.q !== undefined && rawQuery.q !== null ? String(rawQuery.q).trim() : '';
-  const specialty = rawQuery.specialty !== undefined && rawQuery.specialty !== null
-    ? String(rawQuery.specialty).trim()
-    : '';
-  const sort = rawQuery.sort !== undefined && rawQuery.sort !== null && String(rawQuery.sort).trim() !== ''
-    ? String(rawQuery.sort).trim()
-    : 'fullName';
-  const order = rawQuery.order !== undefined && rawQuery.order !== null && String(rawQuery.order).trim() !== ''
-    ? String(rawQuery.order).trim().toLowerCase()
-    : 'asc';
+  const specialty =
+    rawQuery.specialty !== undefined && rawQuery.specialty !== null
+      ? String(rawQuery.specialty).trim()
+      : '';
+  const sort =
+    rawQuery.sort !== undefined && rawQuery.sort !== null && String(rawQuery.sort).trim() !== ''
+      ? String(rawQuery.sort).trim()
+      : 'fullName';
+  const order =
+    rawQuery.order !== undefined && rawQuery.order !== null && String(rawQuery.order).trim() !== ''
+      ? String(rawQuery.order).trim().toLowerCase()
+      : 'asc';
 
   if (specialty !== '' && !SPECIALTIES.includes(specialty)) {
     errors.specialty = `Specialty must be one of: ${SPECIALTIES.join(', ')}`;
@@ -62,7 +69,7 @@ function validateListQuery(rawQuery = {}, { defaultPaginate = false } = {}) {
   const shouldPaginate = defaultPaginate || hasExplicitPagination;
 
   let page = 1;
-  let limit = DEFAULT_PAGE_LIMIT;
+  let limit = defaultLimit;
 
   if (rawQuery.page !== undefined && String(rawQuery.page).trim() !== '') {
     const parsedPage = parsePositiveInt(rawQuery.page);
@@ -71,7 +78,7 @@ function validateListQuery(rawQuery = {}, { defaultPaginate = false } = {}) {
     } else {
       page = parsedPage;
     }
-  } else if (rawQuery.page !== undefined && String(rawQuery.page).trim() === '' && !defaultPaginate) {
+  } else if (rawQuery.page !== undefined && String(rawQuery.page).trim() === '') {
     errors.page = 'Page must be a positive integer';
   }
 
@@ -82,7 +89,7 @@ function validateListQuery(rawQuery = {}, { defaultPaginate = false } = {}) {
     } else {
       limit = parsedLimit;
     }
-  } else if (rawQuery.limit !== undefined && String(rawQuery.limit).trim() === '' && !defaultPaginate) {
+  } else if (rawQuery.limit !== undefined && String(rawQuery.limit).trim() === '') {
     errors.limit = `Limit must be an integer between 1 and ${MAX_PAGE_LIMIT}`;
   }
 
@@ -101,67 +108,51 @@ function validateListQuery(rawQuery = {}, { defaultPaginate = false } = {}) {
   };
 }
 
-function compareValues(a, b, field, order) {
-  const valA = a[field];
-  const valB = b[field];
-  let cmp = 0;
-
-  if (typeof valA === 'number' && typeof valB === 'number') {
-    cmp = valA - valB;
-  } else {
-    cmp = String(valA).localeCompare(String(valB), 'en', { numeric: true, sensitivity: 'base' });
-  }
-
-  if (cmp === 0) {
-    cmp = String(a.id).localeCompare(String(b.id));
-  }
-
-  return order === 'desc' ? -cmp : cmp;
-}
-
 async function listDoctors(rawQuery = {}, options = {}) {
   const params = validateListQuery(rawQuery, options);
-  const allRecords = await repository.findAll();
 
-  const needle = params.q.toLowerCase();
-  const filtered = allRecords.filter((doc) => {
-    if (params.specialty && doc.specialty !== params.specialty) {
-      return false;
-    }
-    if (needle) {
-      const specialtyLabel = (SPECIALTY_LABELS[doc.specialty] || '').toLowerCase();
-      const haystack = `${doc.fullName} ${doc.room} ${doc.specialty} ${specialtyLabel}`.toLowerCase();
-      if (!haystack.includes(needle)) {
-        return false;
-      }
-    }
-    return true;
+  const { rows, total } = await repository.findFiltered({
+    q: params.q,
+    specialty: params.specialty,
+    sort: params.sort,
+    order: params.order,
+    page: params.page,
+    limit: params.limit,
+    paginate: params.shouldPaginate,
   });
 
-  const sorted = filtered.slice().sort((a, b) => compareValues(a, b, params.sort, params.order));
-
-  const totalItems = sorted.length;
-  const totalPages = Math.max(1, Math.ceil(totalItems / params.limit));
-  const currentPage = Math.min(params.page, totalPages);
-  const startIndex = (currentPage - 1) * params.limit;
-  const paginatedItems = params.shouldPaginate
-    ? sorted.slice(startIndex, startIndex + params.limit)
-    : sorted;
+  const totalPages = Math.max(1, Math.ceil(total / params.limit));
 
   return {
-    items: paginatedItems,
-    totalItems,
-    page: currentPage,
+    items: rows,
+    totalItems: total,
+    page: params.page,
     limit: params.limit,
     totalPages,
-    hasPrev: currentPage > 1,
-    hasNext: currentPage < totalPages,
+    hasPrev: params.page > 1 && params.page <= totalPages + 1,
+    hasNext: params.page < totalPages,
     filters: {
       q: params.q,
       specialty: params.specialty,
       sort: params.sort,
       order: params.order,
       limit: params.limit,
+    },
+  };
+}
+
+async function listDoctorsForApi(rawQuery = {}) {
+  const result = await listDoctors(rawQuery, {
+    defaultPaginate: true,
+    defaultLimit: DEFAULT_API_PAGE_LIMIT,
+  });
+
+  return {
+    data: result.items,
+    meta: {
+      page: result.page,
+      limit: result.limit,
+      total: result.totalItems,
     },
   };
 }
@@ -174,15 +165,46 @@ async function getDoctorById(id) {
   return doctor;
 }
 
+function selectMedicationForEnrichment(doctorWithAppointments, explicitDrug = '') {
+  if (explicitDrug && String(explicitDrug).trim() !== '') {
+    return String(explicitDrug).trim();
+  }
+  if (doctorWithAppointments.recommendedMedication) {
+    return doctorWithAppointments.recommendedMedication;
+  }
+  const appointmentWithDrug = (doctorWithAppointments.appointments || []).find(
+    (appt) => appt.prescribedDrug
+  );
+  if (appointmentWithDrug) {
+    return appointmentWithDrug.prescribedDrug;
+  }
+  return SPECIALTY_DEFAULT_MEDICATIONS[doctorWithAppointments.specialty] || 'aspirin';
+}
+
+async function getDoctorWithDetails(id, { includeExternal = false, drug = '' } = {}) {
+  const doctor = await repository.findByIdWithAppointments(id);
+  if (!doctor) {
+    throw new NotFoundError(`Doctor with ID "${id}" was not found.`);
+  }
+
+  if (includeExternal || (drug && String(drug).trim() !== '')) {
+    const targetDrug = selectMedicationForEnrichment(doctor, drug);
+    const externalDrugInfo = await openfdaClient.lookupDrugLabel(targetDrug);
+    return {
+      ...doctor,
+      externalDrugInfo,
+    };
+  }
+
+  return doctor;
+}
+
 /**
- * Business rule (R8): Unique consultation room assignment.
+ * Business rule (R8 from A2, reinforced by UNIQUE (room) in PostgreSQL):
  * Two doctors cannot occupy the same clinic room number at the same time.
  */
 async function ensureUniqueRoom(normalizedRoom, excludeId = null) {
-  const doctors = await repository.findAll();
-  const conflict = doctors.find(
-    (doc) => doc.id !== excludeId && normalizeRoom(doc.room) === normalizedRoom
-  );
+  const conflict = await repository.findByRoom(normalizedRoom, excludeId);
   if (conflict) {
     const message = `Consultation room "${normalizedRoom}" is already assigned to ${conflict.fullName}.`;
     throw new ConflictError(message, { room: message });
@@ -193,17 +215,17 @@ async function createDoctor(validatedData) {
   const normalizedRoom = normalizeRoom(validatedData.room);
   await ensureUniqueRoom(normalizedRoom);
 
-  const now = new Date().toISOString();
   const record = {
-    id: randomUUID(),
     fullName: validatedData.fullName.trim(),
     specialty: validatedData.specialty,
     experienceYears: validatedData.experienceYears,
     room: normalizedRoom,
     workingDays: normalizeWorkingDays(validatedData.workingDays),
     slotMinutes: validatedData.slotMinutes,
-    createdAt: now,
-    updatedAt: now,
+    dailyCapacity: validatedData.dailyCapacity ?? 8,
+    recommendedMedication: validatedData.recommendedMedication
+      ? validatedData.recommendedMedication.trim().toLowerCase()
+      : SPECIALTY_DEFAULT_MEDICATIONS[validatedData.specialty] || null,
   };
 
   return repository.create(record);
@@ -218,18 +240,20 @@ async function updateDoctor(id, validatedData) {
   const normalizedRoom = normalizeRoom(validatedData.room);
   await ensureUniqueRoom(normalizedRoom, id);
 
-  const updated = {
-    ...existing,
+  const updatedPayload = {
     fullName: validatedData.fullName.trim(),
     specialty: validatedData.specialty,
     experienceYears: validatedData.experienceYears,
     room: normalizedRoom,
     workingDays: normalizeWorkingDays(validatedData.workingDays),
     slotMinutes: validatedData.slotMinutes,
-    updatedAt: new Date().toISOString(),
+    dailyCapacity: validatedData.dailyCapacity ?? existing.dailyCapacity,
+    recommendedMedication: validatedData.recommendedMedication
+      ? validatedData.recommendedMedication.trim().toLowerCase()
+      : existing.recommendedMedication,
   };
 
-  return repository.update(id, updated);
+  return repository.update(id, updatedPayload);
 }
 
 async function deleteDoctor(id) {
@@ -242,7 +266,9 @@ async function deleteDoctor(id) {
 
 module.exports = {
   listDoctors,
+  listDoctorsForApi,
   getDoctorById,
+  getDoctorWithDetails,
   createDoctor,
   updateDoctor,
   deleteDoctor,
